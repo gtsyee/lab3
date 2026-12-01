@@ -159,7 +159,7 @@ class CalculationPage(ttk.Frame):
 class SizeDialog(tk.Toplevel):
     """Диалог ввода размеров в пикселях с локальным сообщением об ошибке."""
 
-    def __init__(self, parent: tk.Tk) -> None:
+    def __init__(self, parent: 'CalculatorApp') -> None:
         super().__init__(parent)
         self.parent = parent
         self.title('Размер окна')
@@ -177,14 +177,17 @@ class SizeDialog(tk.Toplevel):
             entry.insert(0, str(size))
             entry.grid(row=row, column=1, sticky='ew', padx=(12, 0), pady=4)
             self.entries.append(entry)
+        hint = ttk.Label(panel, text=f'Минимум {MIN_WIDTH} × {MIN_HEIGHT} px',
+                         style='Muted.TLabel')
+        hint.grid(row=2, columnspan=2, sticky='w', pady=(4, 0))
         error = ttk.Label(panel, textvariable=self.error, style='Error.TLabel',
                           wraplength=260)
-        error.grid(row=2, columnspan=2, sticky='w', pady=(4, 0))
+        error.grid(row=3, columnspan=2, sticky='w')
         apply = ttk.Button(panel, text='Применить', command=self.apply,
                            style='Accent.TButton')
-        apply.grid(row=3, column=0, pady=(8, 0), sticky='w')
+        apply.grid(row=4, column=0, pady=(8, 0), sticky='w')
         ttk.Button(panel, text='Отмена', command=self.destroy).grid(
-            row=3, column=1, pady=(8, 0), sticky='e')
+            row=4, column=1, pady=(8, 0), sticky='e')
         self.bind('<Return>', lambda _event: self.apply())
         self.bind('<Escape>', lambda _event: self.destroy())
         self.wait_visibility()
@@ -210,7 +213,7 @@ class SizeDialog(tk.Toplevel):
                 entry.selection_range(0, tk.END)
                 return
             dimensions.append(size)
-        self.parent.geometry(f'{dimensions[0]}x{dimensions[1]}')
+        self.parent.resize_to(*dimensions)
         self.destroy()
 
 
@@ -260,6 +263,11 @@ class CalculatorApp(tk.Tk):
     def _active_page(self) -> CalculationPage:
         return self.nametowidget(self.notebook.select())
 
+    def resize_to(self, width: int, height: int) -> None:
+        if self.state() == 'zoomed':
+            self.state('normal')
+        self.geometry(f'{width}x{height}')
+
     def _build_menu(self) -> None:
         menu = tk.Menu(self, tearoff=False)
         calculation = tk.Menu(menu, tearoff=False)
@@ -280,10 +288,9 @@ class CalculatorApp(tk.Tk):
 
         window = tk.Menu(menu, tearoff=False)
         for width, height in ((800, 500), DEFAULT_SIZE, (1120, 680)):
-            geometry = f'{width}x{height}'
             window.add_command(
                 label=f'{width} × {height}',
-                command=lambda size=geometry: self.geometry(size),
+                command=lambda w=width, h=height: self.resize_to(w, h),
             )
         window.add_separator()
         window.add_command(label='Свой размер…',

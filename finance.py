@@ -1,7 +1,8 @@
 """Финансовая модель и проверка исходных данных."""
 
 import re
-from decimal import ROUND_HALF_UP, Decimal, localcontext
+from decimal import Decimal
+from fractions import Fraction
 from typing import NamedTuple
 
 
@@ -53,50 +54,52 @@ def _number(text: str, field: str, label: str, places: int) -> Decimal:
     return Decimal(text.replace(' ', '').replace(',', '.'))
 
 
-def _amount(text: str, field: str, label: str, minimum: Decimal) -> Decimal:
+def _amount(text: str, field: str, label: str, minimum: Decimal) -> Fraction:
     value = _number(text, field, label, 2)
     if not minimum <= value <= MAX_AMOUNT:
         interval = 'от 0,01 до 1 000 000 000 ₽' if minimum else AMOUNT_RANGE
         raise InputError(field, f'«{label}» — допустимая сумма {interval}.')
-    return value.copy_abs()
+    return Fraction(value)
 
 
-def _term_and_rate(months: str, rate: str) -> tuple[int, Decimal]:
+def _term_and_rate(months: str, rate: str) -> tuple[int, Fraction]:
     yearly = _number(rate, 'rate', 'Ставка', 4)
     if not 0 <= yearly <= 100:
         raise InputError('rate', 'Ставка должна быть от 0 до 100 % годовых.')
     term = _number(months, 'months', 'Срок', 0)
     if not 1 <= term <= 600:
         raise InputError('months', 'Срок должен быть от 1 до 600 месяцев.')
-    return int(term), yearly.copy_abs() / 1200
+    return int(term), Fraction(yearly) / 1200
 
 
-def _money(amount: Decimal) -> Decimal:
-    return amount.quantize(CENT, rounding=ROUND_HALF_UP)
+def _money(amount: Fraction) -> Decimal:
+    # Все результаты неотрицательны. Прибавляем половину копейки точно.
+    numerator, denominator = amount.numerator, amount.denominator
+    cents = (200 * numerator + denominator) // (2 * denominator)
+    rubles, remainder = divmod(cents, 100)
+    return Decimal(f'{rubles}.{remainder:02d}')
 
 
 def deposit(principal: str, rate: str, months: str) -> DepositResult:
     """Вклад с ежемесячной капитализацией и без пополнений."""
     initial = _amount(principal, 'principal', 'Сумма вклада', CENT)
-    with localcontext(prec=48):
-        term, monthly = _term_and_rate(months, rate)
-        balance = _money(initial * (1 + monthly) ** term)
-        interest = _money(balance - initial)
-        return DepositResult(balance, _money(initial), interest)
+    term, monthly = _term_and_rate(months, rate)
+    balance = initial * (1 + monthly) ** term
+    interest = balance - initial
+    return DepositResult(_money(balance), _money(initial), _money(interest))
 
 
 def loan(principal: str, rate: str, months: str) -> LoanResult:
     """Кредит с равными ежемесячными платежами."""
     initial = _amount(principal, 'principal', 'Сумма кредита', CENT)
-    with localcontext(prec=48):
-        term, monthly = _term_and_rate(months, rate)
-        if monthly:
-            payment = initial * monthly / (1 - (1 + monthly) ** (-term))
-        else:
-            payment = initial / term
-        # Общую выплату вычисляем до округления ежемесячного платежа.
-        total = _money(payment * term)
-        return LoanResult(_money(payment), total, _money(total - initial))
+    term, monthly = _term_and_rate(months, rate)
+    if monthly:
+        payment = initial * monthly / (1 - (1 + monthly) ** (-term))
+    else:
+        payment = initial / term
+    # Общую выплату вычисляем до округления ежемесячного платежа.
+    total = payment * term
+    return LoanResult(_money(payment), _money(total), _money(total - initial))
 
 
 def savings(
@@ -109,13 +112,14 @@ def savings(
         raise InputError(
             'contribution', 'Укажите начальную сумму или взнос больше нуля.'
         )
-    with localcontext(prec=48):
-        term, monthly = _term_and_rate(months, rate)
-        contributed = _money(start + top_up * term)
-        if monthly:
-            growth = (1 + monthly) ** term
-            balance = _money(start * growth + top_up * (growth - 1) / monthly)
-        else:
-            balance = contributed
-        interest = _money(balance - contributed)
-        return SavingsResult(balance, contributed, interest)
+    term, monthly = _term_and_rate(months, rate)
+    contributed = start + top_up * term
+    if monthly:
+        growth = (1 + monthly) ** term
+        balance = start * growth + top_up * (growth - 1) / monthly
+    else:
+        balance = contributed
+    interest = balance - contributed
+    return SavingsResult(
+        _money(balance), _money(contributed), _money(interest)
+    )
